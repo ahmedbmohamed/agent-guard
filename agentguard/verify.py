@@ -57,6 +57,17 @@ def http_status(url, auth=None, timeout=6.0):
     return None, note
 
 
+def hermes_status(target, port, timeout=6.0):
+    """The Hermes dashboard's public /api/status: version and whether a login is required (no password needed)."""
+    try:
+        opener = urllib.request.build_opener(NoRedirect)
+        with opener.open("http://%s:%d/api/status" % (target, port), timeout=timeout) as r:
+            data = json.loads(r.read(200000).decode("utf-8", "replace"))
+        return data if isinstance(data, dict) and "version" in data else None
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+
+
 def run(target, ports=(), url=None, login=None):
     checks = []
     all_ports = sorted(set(KNOWN_PORTS) | set(ports))
@@ -69,6 +80,14 @@ def run(target, ports=(), url=None, login=None):
             continue
         path = PROBES.get(port, "/")
         code, note = http_status("http://%s:%d%s" % (target, port, path))
+        if port == 9119:
+            st = hermes_status(target, port)
+            if st:
+                leak = ("Anyone can read /api/status: Hermes %s, login required: %s (%s), install ID, gateway state."
+                        % (st.get("version"), "yes" if st.get("auth_required") else "NO",
+                           ", ".join(st.get("auth_providers") or []) or "none"))
+                checks.append({"check": "hermes info", "status": "fail" if st.get("auth_required") is False else "warn",
+                               "detail": leak})
         if code in (401, 403) or (code and 300 <= code < 400):
             checks.append({"check": "port %d" % port, "status": "warn",
                            "detail": "%s is reachable from outside; it asks for a login (%s gives HTTP %d). "
