@@ -1,0 +1,123 @@
+"""Client report: what was exposed, what changed, the proof from outside, how to reach the agent safely."""
+import html
+import json
+import os
+import sys
+import time
+
+from agentguard import state
+
+SEV = {"critical": ("#b91c1c", "Critical"), "high": ("#dc2626", "High"), "medium": ("#b35900", "Medium"),
+       "low": ("#1f5a96", "Low"), "info": ("#555", "Info"), "ok": ("#1a7f37", "OK")}
+FONT = "-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif"
+VERDICT = {"critical": "Your AI agent is exposed", "high": "Serious risks remain", "medium": "Mostly safe, with notes",
+           "low": "Safe, minor notes", "ok": "Safe"}
+
+
+def e(s):
+    return html.escape(str(s if s is not None else ""))
+
+
+def badge(sev):
+    color, word = SEV.get(sev, ("#555", sev))
+    return ('<span style="display:inline-block;min-width:64px;text-align:center;font:600 11px %s;color:#fff;'
+            'background:%s;border-radius:10px;padding:2px 8px">%s</span>' % (FONT, color, e(word)))
+
+
+def problems(result):
+    return [f for f in (result or {}).get("findings", []) if f["severity"] not in ("ok", "info")]
+
+
+def build(before, after, verify=None, client="", provider="", access=None):
+    after = after or before
+    fixed_ids = {f["id"] for f in problems(before)} - {f["id"] for f in problems(after)}
+    fixed = [f for f in problems(before) if f["id"] in fixed_ids]
+    left = problems(after)
+    v = after.get("verdict", "ok")
+    color = SEV.get(v, ("#555",))[0]
+    p = []
+    w = p.append
+    w('<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+      '<title>AI agent security report - %s</title></head>' % e(after.get("host")))
+    w('<body style="margin:0;background:#f3f4f6;font-family:%s;color:#111827">' % FONT)
+    w('<div style="max-width:780px;margin:24px auto;background:#fff;border-radius:12px;padding:28px 32px">')
+    w('<div style="font:600 12px %s;letter-spacing:1px;color:#6b7280;text-transform:uppercase">'
+      'AI agent security report · %s</div>' % (FONT, e(time.strftime("%d %B %Y"))))
+    w('<h1 style="margin:6px 0 2px;font-size:24px">%s</h1>' % e(after.get("host")))
+    w('<div style="color:#6b7280">%s%s</div>' % (e(client) + " · " if client else "", e(after.get("os"))))
+    w('<div style="margin:18px 0;padding:16px 18px;border-left:6px solid %s;background:#f9fafb;border-radius:8px">' % color)
+    w('<div style="font-weight:700;font-size:19px;color:%s">%s</div>' % (color, e(VERDICT.get(v, v))))
+    bv = before.get("verdict", "?")
+    w('<div style="margin-top:6px;color:#374151">Before: <b>%s</b> (%d problems) &rarr; After: <b>%s</b> '
+      '(%d problems). %d fixed.</div>' % (e(SEV.get(bv, ("", bv))[1]), len(problems(before)),
+                                          e(SEV.get(v, ("", v))[1]), len(left), len(fixed)))
+    w('</div>')
+
+    w(h2("What we found at the start"))
+    w(table([(badge(f["severity"]), "<b>%s</b><br><span style='color:#4b5563'>%s</span>" % (e(f["title"]), e(f["detail"])))
+             for f in problems(before)] or [(badge("ok"), "Nothing risky was found.")]))
+
+    if fixed:
+        w(h2("What was fixed"))
+        w(table([("✅", "<b>%s</b><br><span style='color:#4b5563'>%s</span>" % (e(f["title"]), e(f["fix"])))
+                 for f in fixed]))
+    w(h2("Still open: your decision" if left else "Nothing left open"))
+    if left:
+        w('<p style="font-size:14px;color:#374151">These change how the agent behaves, so they were not changed '
+          'without you.</p>')
+        w(table([(badge(f["severity"]), "<b>%s</b><br><span style='color:#4b5563'>%s</span>" % (e(f["title"]), e(f["fix"])))
+                 for f in left]))
+
+    if verify:
+        w(h2("Proof from outside (tested from another computer)"))
+        icon = {"pass": "✅", "warn": "⚠️", "fail": "❌", "info": "ℹ️"}
+        w('<p style="font-size:14px;color:#374151">Target: <b>%s</b>, %s</p>' % (e(verify.get("target")), e(verify.get("when"))))
+        w(table([(icon.get(c["status"], ""), "<b>%s</b>: %s" % (e(c["check"]), e(c["detail"])))
+                 for c in verify.get("checks", [])]))
+
+    w(h2("How to reach your agent safely"))
+    if access == "https":
+        w(ul(["Open the HTTPS address of the server and log in. The login is in /root/agent-guard-login.txt.",
+              "The dashboard itself only listens on the server (127.0.0.1); the login page is the only way in."]))
+    else:
+        w(ul(["From your computer: <code>ssh -N -L 9119:127.0.0.1:9119 user@your-server</code>",
+              "Then open <code>http://127.0.0.1:9119</code> in your browser. Nothing is exposed to the internet."]))
+    w(h2("If something goes wrong"))
+    w(ul(["Every changed file was backed up. <code>sudo agent-guard undo</code> puts them back.",
+          "Run <code>sudo agent-guard check</code> any time to see the current state."]))
+    w('<div style="margin-top:28px;padding-top:14px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px">'
+      '%sGenerated by <a href="https://github.com/ahmedbmohamed/agent-guard" style="color:#6b7280">agent-guard</a>.'
+      '</div></div></body></html>' % ("Work done by <b>%s</b>. " % e(provider) if provider else ""))
+    return "".join(p)
+
+
+def h2(t):
+    return '<h2 style="font-size:17px;margin:26px 0 10px;color:#1f5a96">%s</h2>' % e(t)
+
+
+def table(rows):
+    return ('<table style="width:100%%;border-collapse:collapse;font-size:14px">%s</table>' % "".join(
+        '<tr><td style="padding:8px 6px;border-bottom:1px solid #eee;vertical-align:top;width:90px">%s</td>'
+        '<td style="padding:8px 6px;border-bottom:1px solid #eee">%s</td></tr>' % r for r in rows))
+
+
+def ul(items):
+    return '<ul style="font-size:14px;line-height:1.7;padding-left:20px">%s</ul>' % "".join("<li>%s</li>" % i for i in items)
+
+
+def main(args):
+    before = state.load("before.json")
+    if not before:
+        print("No check saved yet: run `sudo agent-guard check` first.", file=sys.stderr)
+        return 1
+    after = state.load("after.json") or state.load("last.json")
+    verify = None
+    if args.verify:
+        with open(args.verify) as f:
+            verify = json.load(f)
+    access = "https" if os.path.exists("/etc/nginx/conf.d/agent-guard.conf") else "ssh"
+    doc = build(before, after, verify, args.client, args.provider, access)
+    with open(args.out, "w") as f:
+        f.write(doc)
+    print("Report written: %s" % args.out)
+    return 0
