@@ -24,7 +24,7 @@ fail() {
   echo "::error title=e2e failed::$* || last output ($LAST): $ctx"
   echo "FAIL: $*"; exit 1
 }
-trap 'echo "::error title=e2e crashed::line $LINENO exit $? || $(tail -n 30 "$LAST" 2>/dev/null | tr "\n" "|" | cut -c1-3000)"' ERR
+trap '[[ $- == *e* ]] && echo "::error title=e2e crashed::line $LINENO exit $? || $(tail -n 30 "$LAST" 2>/dev/null | tr "\n" "|" | cut -c1-3000)"' ERR
 listens() { ss -Hltn "sport = :$1" | awk '{print $4}' | sort -u | tr '\n' ' '; }
 wait_port() { for _ in $(seq 1 30); do ss -Hltn "sport = :$1" | grep -q . && return 0; sleep 0.5; done; fail "port $1 not listening"; }
 
@@ -132,6 +132,7 @@ AGENT_GUARD_LOGIN="admin:$pw" "${AG[@]}" verify "$IP" --url "https://$IP/" || fa
 
 echo "== C: install-hermes =="
 systemctl stop hermes-dashboard-old hermes-gateway-old ollama
+rm -rf /home/alice/.hermes   # only the new install should be judged below
 cat > /tmp/fake-installer.sh <<'EOF'
 mkdir -p ~/.local/bin ~/.hermes/hermes-agent
 cp /usr/local/share/fake_agent.py ~/.local/bin/hermes && chmod 755 ~/.local/bin/hermes
