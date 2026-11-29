@@ -16,7 +16,15 @@ import sys; sys.path.insert(0, "$ROOT")
 from agentguard.cli import main; main()
 EOF
 IP=$(hostname -I | awk '{print $1}')
-fail() { echo "FAIL: $*"; exit 1; }
+LAST=/dev/null
+fail() {
+  # GitHub shows ::error:: lines as annotations, readable without logging in
+  local ctx
+  ctx=$(tail -n 40 "$LAST" 2>/dev/null | tr '\n' '|' | cut -c1-3500)
+  echo "::error title=e2e failed::$* || last output ($LAST): $ctx"
+  echo "FAIL: $*"; exit 1
+}
+trap 'echo "::error title=e2e crashed::line $LINENO exit $? || $(tail -n 30 "$LAST" 2>/dev/null | tr "\n" "|" | cut -c1-3000)"' ERR
 listens() { ss -Hltn "sport = :$1" | awk '{print $4}' | sort -u | tr '\n' ' '; }
 wait_port() { for _ in $(seq 1 30); do ss -Hltn "sport = :$1" | grep -q . && return 0; sleep 0.5; done; fail "port $1 not listening"; }
 
@@ -53,12 +61,13 @@ ExecStart=/usr/local/bin/ollama serve
 EOF
 systemctl daemon-reload
 systemctl start hermes-dashboard-old hermes-gateway-old ollama
+LAST=/tmp/setup.txt; systemctl status --no-pager hermes-dashboard-old hermes-gateway-old ollama > /tmp/setup.txt 2>&1 || true
 docker rm -f e2e-n8n >/dev/null 2>&1 || true
 docker run -d --name e2e-n8n -p 5678:80 nginx:alpine >/dev/null
 for p in 9119 8642 11434 5678; do wait_port $p; done
 
 echo "== A1: check finds the problems =="
-set +e; "${AG[@]}" check > /tmp/check1.txt; rc=$?; set -e
+LAST=/tmp/check1.txt; set +e; "${AG[@]}" check > /tmp/check1.txt 2>&1; rc=$?; set -e
 cat /tmp/check1.txt
 [ "$rc" = 2 ] || fail "check should exit 2, got $rc"
 grep -q "CRITICAL  Hermes web dashboard is open to the internet" /tmp/check1.txt || fail "dashboard"
@@ -69,11 +78,11 @@ grep -q "Agent secrets file can be read by other users" /tmp/check1.txt || fail 
 grep -q "The agent runs as root" /tmp/check1.txt || fail "root"
 
 echo "== A2: verify from the network sees them open =="
-set +e; "${AG[@]}" verify "$IP" --save /tmp/verify-before.json; rc=$?; set -e
+LAST=/tmp/verify1.txt; set +e; "${AG[@]}" verify "$IP" --save /tmp/verify-before.json > /tmp/verify1.txt 2>&1; rc=$?; set -e; cat /tmp/verify1.txt
 [ "$rc" = 1 ] || fail "verify before should fail"
 
 echo "== A3: secure --apply =="
-"${AG[@]}" secure --apply --access ssh | tee /tmp/secure.txt || true
+LAST=/tmp/secure.txt; "${AG[@]}" secure --apply --access ssh > /tmp/secure.txt 2>&1 || true; cat /tmp/secure.txt
 grep -q "✔ Hermes web dashboard: listen on 127.0.0.1 only" /tmp/secure.txt || fail "dashboard fix"
 grep -q "✔ Ollama API: listen on 127.0.0.1 only" /tmp/secure.txt || fail "ollama fix"
 grep -q "✔ Hermes API server: localhost only" /tmp/secure.txt || fail "api fix"
@@ -91,15 +100,15 @@ ufw status | grep -q "^22/tcp" || fail "ssh not allowed"
 
 echo "== A4: the owner fixes Docker, verify passes =="
 docker rm -f e2e-n8n >/dev/null
-"${AG[@]}" check > /tmp/check2.txt || true
+LAST=/tmp/check2.txt; "${AG[@]}" check > /tmp/check2.txt 2>&1 || true
 cat /tmp/check2.txt
 grep -q "CRITICAL" /tmp/check2.txt && fail "critical left after secure"
-"${AG[@]}" verify "$IP" --save /tmp/verify-after.json || fail "verify after"
+LAST=/tmp/verify2.txt; "${AG[@]}" verify "$IP" --save /tmp/verify-after.json > /tmp/verify2.txt 2>&1 || fail "verify after"; cat /tmp/verify2.txt
 "${AG[@]}" report --client "E2E" --provider "agent-guard CI" --verify /tmp/verify-after.json --out /tmp/agent-guard-report.html
 grep -q "What was fixed" /tmp/agent-guard-report.html || fail "report"
 
 echo "== A5: undo puts everything back =="
-"${AG[@]}" undo
+LAST=/tmp/undo.txt; "${AG[@]}" undo > /tmp/undo.txt 2>&1; cat /tmp/undo.txt
 for p in 9119 11434; do wait_port $p; done
 sleep 2
 case "$(listens 9119)" in *0.0.0.0:9119*) ;; *) fail "dashboard not restored: $(listens 9119)";; esac
@@ -110,7 +119,7 @@ ufw status | grep -q "Status: inactive" || fail "ufw not restored"
 [ ! -e /etc/systemd/system/ollama.service.d/agent-guard.conf ] || fail "drop-in left"
 
 echo "== B: HTTPS login page =="
-"${AG[@]}" secure --apply --access https | tee /tmp/secure-https.txt || true
+LAST=/tmp/secure-https.txt; "${AG[@]}" secure --apply --access https > /tmp/secure-https.txt 2>&1 || true; cat /tmp/secure-https.txt
 grep -q "✔ HTTPS login page" /tmp/secure-https.txt || fail "https step"
 code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/)
 [ "$code" = 401 ] || fail "login page without password gave $code"
@@ -129,11 +138,11 @@ cp /usr/local/share/fake_agent.py ~/.local/bin/hermes && chmod 755 ~/.local/bin/
 printf 'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=%s\n' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > ~/.hermes/.env
 EOF
 chmod 644 /tmp/fake-installer.sh
-AGENT_GUARD_HERMES_INSTALLER=/tmp/fake-installer.sh "${AG[@]}" install-hermes --apply
+LAST=/tmp/install.txt; AGENT_GUARD_HERMES_INSTALLER=/tmp/fake-installer.sh "${AG[@]}" install-hermes --apply > /tmp/install.txt 2>&1; cat /tmp/install.txt
 for p in 9119 8642; do wait_port $p; [ "$(listens $p)" = "127.0.0.1:$p " ] || fail "install: $p on $(listens $p)"; done
 [ "$(ps -o user= -p "$(systemctl show -p MainPID --value hermes-dashboard)")" = hermes ] || fail "not running as hermes"
 sudo -l -U hermes | grep -q "not allowed" || fail "hermes user has sudo"
-"${AG[@]}" check --baseline > /tmp/check3.txt || true
+LAST=/tmp/check3.txt; "${AG[@]}" check --baseline > /tmp/check3.txt 2>&1 || true
 cat /tmp/check3.txt
 grep -Eiq "^(CRITICAL|HIGH) .*(Hermes|agent)" /tmp/check3.txt && fail "install-hermes left a high risk"
 echo
