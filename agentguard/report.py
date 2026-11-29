@@ -63,8 +63,8 @@ def build(before, after, verify=None, client="", provider="", access=None):
                  for f in fixed]))
     w(h2("Still open: your decision" if left else "Nothing left open"))
     if left:
-        w('<p style="font-size:14px;color:#374151">These change how the agent behaves, so they were not changed '
-          'without you.</p>')
+        w('<p style="font-size:14px;color:#374151">These can change how the agent or the server works, so they were '
+          'not changed without you.</p>')
         w(table([(badge(f["severity"]), "<b>%s</b><br><span style='color:#4b5563'>%s</span>" % (e(f["title"]), e(f["fix"])))
                  for f in left]))
 

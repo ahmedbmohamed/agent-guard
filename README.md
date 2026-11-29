@@ -37,6 +37,20 @@ More and more people install an AI agent ([Hermes Agent](https://github.com/Nous
   `ssh -N -L 9119:127.0.0.1:9119 you@server`, then open `http://127.0.0.1:9119`
 - **HTTPS login page:** `--access https [--domain agent.example.com --email you@example.com]`. The password is saved in `/root/agent-guard-login.txt` (mode 600).
 
+## Tested with the real Hermes Agent
+
+Hermes Agent **v0.23.5** installed with the official installer on Ubuntu 22.04, then started the way many tutorials do it (`hermes dashboard --host 0.0.0.0` and `ufw allow 9119`). The "outside" checks ran from a second (RHEL) server. Real output, shortened:
+
+![real test with Hermes v0.23.5](docs/real-hermes-test.png)
+
+What the real test taught the tool:
+- Current Hermes **refuses to expose the dashboard without a login** (`--insecure` no longer bypasses it), so an exposed dashboard with a login is rated HIGH, not CRITICAL.
+- `/` redirects to a login page that answers 200, so `verify` tests a protected path (`/api/config` must answer 401) and never follows redirects. Otherwise a login page would look like "open".
+- `/api/status` is public: anyone can read the Hermes version, whether a login is required, and the install ID. `verify` reports it.
+- A dashboard started by hand is not killed by agent-guard; it tells you the exact Hermes commands (`hermes dashboard --stop`, then start it without `--host`).
+
+The client report from that run: [docs/real-hermes-report.png](docs/real-hermes-report.png)
+
 ## The client report
 
 ![report](docs/report.png)
