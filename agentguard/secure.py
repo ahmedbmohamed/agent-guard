@@ -450,9 +450,13 @@ def main(args):
             print("  - %s\n    %s" % (s.title, s.why))
     if args.access == "ssh":
         user = os.environ.get("SUDO_USER") or "you"
+        ips = [i for i in util.out(["hostname", "-I"]).split() if ":" not in i and not i.startswith("127.")]
+        target = ips[0] if len(ips) == 1 else "SERVER-IP"
         print("\nHow to open the dashboard safely (nothing is exposed):\n"
               "  ssh -N -L 9119:127.0.0.1:9119 %s@%s\n  then open http://127.0.0.1:9119 on your computer"
-              % (user, data["hostname"]))
+              % (user, target))
+        if len(ips) > 1:
+            print("  (this server's addresses: %s)" % ", ".join(ips))
     if not args.apply or not auto:
         return 0
 
