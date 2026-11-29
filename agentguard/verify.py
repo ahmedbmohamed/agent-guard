@@ -57,6 +57,30 @@ def http_status(url, auth=None, timeout=6.0):
     return None, note
 
 
+def page_text(url, timeout=6.0):
+    try:
+        opener = urllib.request.build_opener(NoRedirect)
+        with opener.open(url, timeout=timeout) as r:
+            return r.read(100000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.read(100000).decode("utf-8", "replace")
+        except Exception:
+            return ""
+    except (OSError, ValueError, urllib.error.URLError):
+        return ""
+
+
+def identify_shared(target, port):
+    """3000 and 8080 are used by many apps: only call it an AI agent if the page says so."""
+    text = page_text("http://%s:%d/" % (target, port)).lower()
+    for marker, name in (("open webui", "Open WebUI"), ("open-webui", "Open WebUI"), ("hermes", "Hermes Workspace"),
+                         ("n8n", "n8n"), ("ollama", "Ollama")):
+        if marker in text:
+            return name
+    return None
+
+
 def hermes_status(target, port, timeout=6.0):
     """The Hermes dashboard's public /api/status: version and whether a login is required (no password needed)."""
     try:
@@ -78,6 +102,13 @@ def run(target, ports=(), url=None, login=None):
             checks.append({"check": "port %d" % port, "status": "pass",
                            "detail": "%s: %s from outside" % (name, "blocked" if st == "filtered" else "closed")})
             continue
+        if not KNOWN_PORTS.get(port, (None, None, True))[2]:
+            found = identify_shared(target, port)
+            if not found:
+                checks.append({"check": "port %d" % port, "status": "info",
+                               "detail": "port %d is open, not identified as an AI agent: check what it is" % port})
+                continue
+            name = "%s (port %d)" % (found, port)
         path = PROBES.get(port, "/")
         code, note = http_status("http://%s:%d%s" % (target, port, path))
         if port == 9119:
