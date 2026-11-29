@@ -152,3 +152,53 @@ def test_report_before_after():
     doc = report.build(before, after, {"target": "1.2.3.4", "when": "now", "checks": [
         {"check": "port 9119", "status": "pass", "detail": "closed"}]}, client="ACME", provider="Ahmed")
     assert "1 fixed" in doc and "&lt;YOLO&gt;" in doc and "<YOLO>" not in doc and "Ahmed" in doc
+
+
+def test_yaml_has_dashboard_auth():
+    text = "model:\n  default: x\ndashboard:\n  basic_auth:\n    username: ahmed\n    password_hash: x\n"
+    assert util.yaml_has(text, "dashboard", "basic_auth")
+    assert not util.yaml_has(text, "model", "basic_auth")
+    assert not util.yaml_has("dashboard:\n  port: 9119\n", "dashboard", "basic_auth")
+
+
+def test_dashboard_with_login_is_high_not_critical():
+    row = {"host": "0.0.0.0", "port": 9119, "pids": [1], "procs": [proc("/x/hermes dashboard --host 0.0.0.0")]}
+    home = {"path": "/h/.hermes", "owner": "h", "envs": [], "dashboard_auth": True}
+    f = {x["id"]: x for x in check.evaluate(base_facts(listeners=[row], hermes=[home]))}
+    assert f["exposed-9119"]["severity"] == "high" and "login page" in f["exposed-9119"]["detail"]
+
+
+def test_verify_login_page_is_warning_not_open():
+    """Like the real Hermes dashboard: / redirects to /login (200), /api/config needs the password."""
+    import http.server
+    import threading
+    from agentguard import verify
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                self.send_response(302)
+                self.send_header("Location", "/login")
+            elif self.path == "/api/config":
+                self.send_response(401)
+            else:
+                self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        verify.PROBES[port] = "/api/config"
+        r = verify.run("127.0.0.1", [port])
+        c = next(x for x in r["checks"] if x["check"] == "port %d" % port)
+        assert c["status"] == "warn" and "HTTP 401" in c["detail"]
+        verify.PROBES[port] = "/open"
+        c = next(x for x in verify.run("127.0.0.1", [port])["checks"] if x["check"] == "port %d" % port)
+        assert c["status"] == "fail"
+    finally:
+        srv.shutdown()
+        verify.PROBES.pop(port, None)

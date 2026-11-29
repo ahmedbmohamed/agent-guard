@@ -87,6 +87,11 @@ def exposure_findings(facts, ex):
             "web-ui": "A chat UI for your models. On Open WebUI the first account to sign up becomes admin.",
             "open-webui": "On Open WebUI the first account to sign up becomes admin.",
         }.get(e["kind"], "An AI agent service is reachable from the network.")
+        if e["kind"] == "hermes-dashboard" and any(h.get("dashboard_auth") for h in facts.get("hermes", [])):
+            sev = "high"
+            what = ("A login page for the agent's control panel (API keys, settings, the agent itself) is reachable "
+                    "from the internet. Hermes asks for a password, but the page is open to password guessing and to "
+                    "any future bug; Hermes itself presents password login as meant for a trusted LAN or VPN.")
         if e["kind"] == "hermes-api":
             key = hermes_api_key(facts)
             if key in (None, "missing", "weak"):

@@ -91,6 +91,21 @@ def yaml_get(text, section, key):
     return None
 
 
+def yaml_has(text, section, key):
+    """True if `key:` appears anywhere inside the top-level `section:` block."""
+    in_section = False
+    for raw in text.splitlines():
+        line = raw.split(" #")[0].rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not raw[:1].isspace():
+            in_section = line.strip() == section + ":"
+            continue
+        if in_section and line.strip().split(":")[0].strip() == key:
+            return True
+    return False
+
+
 # ---------- addresses ----------
 def split_addr(addr):
     """'0.0.0.0:9119' / '[::]:9119' / '*:9119' / '127.0.0.1%lo:53' -> (host, port)."""

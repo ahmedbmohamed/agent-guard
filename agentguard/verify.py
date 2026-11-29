@@ -10,6 +10,15 @@ import urllib.request
 
 from agentguard.facts import KNOWN_PORTS
 
+# What to ask each service. A login page usually answers 200 (or redirects to one), so we test a part
+# that must be protected: 401/403 there means "login required", 200 means "open without a login".
+PROBES = {9119: "/api/config", 8642: "/v1/models", 11434: "/api/tags", 5678: "/rest/workflows"}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
 
 def tcp_state(host, port, timeout=3.0):
     try:
@@ -32,7 +41,8 @@ def http_status(url, auth=None, timeout=6.0):
         req.add_header("Authorization", "Basic " + base64.b64encode(auth.encode()).decode())
     for attempt in (0, 1):
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx))
+            with opener.open(req, timeout=timeout) as r:
                 return r.status, note
         except urllib.error.HTTPError as exc:
             return exc.code, note
@@ -57,15 +67,16 @@ def run(target, ports=(), url=None, login=None):
             checks.append({"check": "port %d" % port, "status": "pass",
                            "detail": "%s: %s from outside" % (name, "blocked" if st == "filtered" else "closed")})
             continue
-        code, note = http_status("http://%s:%d/" % (target, port))
-        if code in (401, 403):
+        path = PROBES.get(port, "/")
+        code, note = http_status("http://%s:%d%s" % (target, port, path))
+        if code in (401, 403) or (code and 300 <= code < 400):
             checks.append({"check": "port %d" % port, "status": "warn",
-                           "detail": "%s is reachable but asks for a login (HTTP %d). Better: not public at all."
-                                     % (name, code)})
+                           "detail": "%s is reachable from outside; it asks for a login (%s gives HTTP %d). "
+                                     "Better: not public at all (localhost + SSH tunnel or VPN)." % (name, path, code)})
         else:
             checks.append({"check": "port %d" % port, "status": "fail",
-                           "detail": "%s is OPEN from outside%s" % (name, " and answers without a login (HTTP %s)"
-                                                                   % code if code else "")})
+                           "detail": "%s is OPEN from outside%s" % (name, " and %s answers without a login (HTTP %s)"
+                                                                   % (path, code) if code else "")})
     if url:
         code, note = http_status(url)
         ok = code == 401
@@ -96,7 +107,8 @@ def main(args):
     print("agent-guard verify: %s (from this computer)\n" % args.target)
     for c in result["checks"]:
         print("  %s %-12s %s" % (icon[c["status"]], c["check"], c["detail"]))
-    print("\nResult: %s" % {"pass": "PASS: nothing opens without a login", "warn": "PASS with notes",
+    print("\nResult: %s" % {"pass": "PASS: nothing is reachable without a login",
+                            "warn": "WARNING: a login page is reachable from the internet",
                             "fail": "FAIL: something is open"}[result["overall"]])
     if args.save:
         with open(args.save, "w") as f:

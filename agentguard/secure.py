@@ -389,10 +389,13 @@ def plan(data, findings, args):
                 steps.append(Step("docker-%d" % port, f["title"], f["fix"], manual=True))
             elif not any(p.get("unit") and p.get("unit_scope") == "system" for p in e["procs"]):
                 pids = ",".join(str(p["pid"]) for p in e["procs"]) or "?"
+                users = ",".join(sorted({p.get("user") or "?" for p in e["procs"]}))
+                how = ("As user %s: `hermes dashboard --stop`, then `hermes dashboard --no-open` (without --host it "
+                       "listens on 127.0.0.1 only)." % users if e["kind"] == "hermes-dashboard" else
+                       "Stop it and start it again with --host 127.0.0.1.")
                 steps.append(Step("rebind-%d" % port, "%s: restart it on 127.0.0.1" % e["label"],
-                                  "It was started by hand (pid %s), not by a system service. Stop it and start it "
-                                  "again with --host 127.0.0.1, or run `agent-guard install-hermes` to get proper "
-                                  "services." % pids, manual=True))
+                                  "It was started by hand (pid %s), not by a system service. %s Or run "
+                                  "`agent-guard install-hermes` to get proper services." % (pids, how), manual=True))
             else:
                 steps.append(Step("rebind-%d" % port, "%s: listen on 127.0.0.1 only" % e["label"], f["title"],
                                   lambda u, e=e: fix_listener(u, e)))

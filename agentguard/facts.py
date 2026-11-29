@@ -263,6 +263,7 @@ def hermes_homes(procs):
             with open(cfg, errors="replace") as f:
                 text = f.read()
             item["approvals_mode"] = util.yaml_get(text, "approvals", "mode")
+            item["dashboard_auth"] = any(util.yaml_has(text, "dashboard", k) for k in ("basic_auth", "oauth", "auth"))
             item["terminal_backend"] = util.yaml_get(text, "terminal", "backend")
         result.append(item)
     return result
