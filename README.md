@@ -1,5 +1,11 @@
 # agent-guard
 
+**Is your AI agent open to the internet? Check it from outside.**
+
+agent-guard closes the open doors on your Linux server, then proves it: `agent-guard verify YOUR-SERVER-IP`
+runs from another computer and checks that the agent's ports are closed and that the login page refuses
+visitors without a password.
+
 [![CI](https://github.com/ahmedbmohamed/agent-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmedbmohamed/agent-guard/actions/workflows/ci.yml)
 
 **Run your self-hosted AI agent safely on your own Linux server.**
